@@ -23,6 +23,7 @@ pub(crate) mod scripting;
 pub(crate) mod sort;
 mod string_options;
 mod strings;
+mod table_backed;
 mod transaction;
 pub(crate) mod watch;
 use crate::protocol::Reply;
@@ -69,6 +70,7 @@ pub struct Engine {
     watches: HashMap<Bytes, watch::Version>,
     expired_watch_keys: HashSet<Bytes>,
     entries: HashMap<Bytes, access::Resident>,
+    table_keys: HashMap<Bytes, i64>,
     access_policy: access::Policy,
     access_time: i64,
     pub(crate) access_no_touch: bool,
@@ -115,6 +117,7 @@ impl Engine {
             watches: HashMap::new(),
             expired_watch_keys: HashSet::new(),
             entries: HashMap::new(),
+            table_keys: HashMap::new(),
             access_policy: access::Policy::Lru,
             access_time: 0,
             access_no_touch: false,

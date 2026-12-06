@@ -15,6 +15,7 @@ pub mod protocol;
 mod random;
 pub mod server;
 mod server_info;
+pub mod table_cache;
 pub mod value;
 
 pub fn now_ms() -> i64 {

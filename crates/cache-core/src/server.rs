@@ -20,6 +20,7 @@ mod client_state;
 mod revocation;
 mod runtime_config;
 mod socket_options;
+mod table_ops;
 mod transaction;
 use crate::{
     engine::{Engine, Mutation, Mutations},
@@ -386,6 +387,7 @@ struct Client {
     writable: bool,
     readable: bool,
     asking: bool,
+    table_parked: bool,
 }
 impl Client {
     fn new(
@@ -420,6 +422,7 @@ impl Client {
             writable: false,
             readable: true,
             asking: false,
+            table_parked: false,
         })
     }
 
@@ -440,6 +443,7 @@ impl Client {
         });
         self.state.transport.closing = self.closing;
     }
+    #[cfg(test)]
     fn commands(
         &mut self,
         engine: &mut Engine,
@@ -448,8 +452,29 @@ impl Client {
         ready_collections: &HashMap<crate::engine::Bytes, u64>,
         network: &mut busy_network::Network<'_>,
     ) -> io::Result<bool> {
+        self.commands_with_table(0, engine, sink, cluster, ready_collections, network, None)
+    }
+
+    fn commands_with_table(
+        &mut self,
+        token: usize,
+        engine: &mut Engine,
+        sink: &mut Sink,
+        cluster: &mut Option<crate::cluster::Cluster>,
+        ready_collections: &HashMap<crate::engine::Bytes, u64>,
+        network: &mut busy_network::Network<'_>,
+        table_runtime: Option<&mut table_ops::TableRuntime>,
+    ) -> io::Result<bool> {
         let previous = engine.access_no_touch;
-        let result = self.commands_inner(engine, sink, cluster, ready_collections, network);
+        let result = self.commands_inner(
+            token,
+            engine,
+            sink,
+            cluster,
+            ready_collections,
+            network,
+            table_runtime,
+        );
         engine.access_no_touch = previous;
         network
             .clients
@@ -459,12 +484,15 @@ impl Client {
 
     fn commands_inner(
         &mut self,
+        token: usize,
         engine: &mut Engine,
         sink: &mut Sink,
         cluster: &mut Option<crate::cluster::Cluster>,
         ready_collections: &HashMap<crate::engine::Bytes, u64>,
         network: &mut busy_network::Network<'_>,
+        mut table_runtime: Option<&mut table_ops::TableRuntime>,
     ) -> io::Result<bool> {
+        self.table_parked = false;
         self.snapshot_transport();
         if self.state.acl.as_ref().is_some_and(|acl| acl.revoked()) {
             return Err(io::ErrorKind::ConnectionAborted.into());
@@ -807,6 +835,30 @@ impl Client {
                         }
                         continue;
                     }
+                    if let Some(rt) = table_runtime.as_deref_mut() {
+                        match rt.intercept(token, &args, engine, now_ms()) {
+                            table_ops::Intercept::PassThrough => {}
+                            table_ops::Intercept::Park => {
+                                self.table_parked = true;
+                                break;
+                            }
+                            table_ops::Intercept::Reply(reply) => {
+                                self.waiting = None;
+                                self.state.command_counter.completed();
+                                self.state.encode(&args, &reply, &mut self.output);
+                                self.state.transport.finish_command();
+                                consumed += n;
+                                if self.output.len() > MAX_OUTPUT {
+                                    return Err(io::Error::other("slow client output limit"));
+                                }
+                                if self.yield_commands {
+                                    blocked = true;
+                                    break;
+                                }
+                                continue;
+                            }
+                        }
+                    }
                     if self.state.protocol == 2
                         && args.len() == 2
                         && args[0].eq_ignore_ascii_case(b"GET")
@@ -994,17 +1046,30 @@ impl Client {
     }
     fn read(
         &mut self,
+        token: usize,
         engine: &mut Engine,
         sink: &mut Sink,
         cluster: &mut Option<crate::cluster::Cluster>,
         ready_collections: &HashMap<crate::engine::Bytes, u64>,
         network: &mut busy_network::Network<'_>,
+        mut table_runtime: Option<&mut table_ops::TableRuntime>,
     ) -> io::Result<bool> {
         let mut chunk = [0u8; 8192];
         let mut budget: usize = 64 * 1024;
         loop {
-            if self.commands(engine, sink, cluster, ready_collections, network)? {
+            if self.commands_with_table(
+                token,
+                engine,
+                sink,
+                cluster,
+                ready_collections,
+                network,
+                table_runtime.as_deref_mut(),
+            )? {
                 return Ok(true);
+            }
+            if self.table_parked {
+                return Ok(false);
             }
             if self.input.len() > protocol::MAX_TRANSFER_FRAME {
                 return Err(io::Error::other("input limit"));
@@ -1030,8 +1095,15 @@ impl Client {
                     budget = budget.saturating_sub(n);
                     if n < chunk.len() {
                         // Level readiness reports unread or newly arriving bytes.
-                        let blocked =
-                            self.commands(engine, sink, cluster, ready_collections, network)?;
+                        let blocked = self.commands_with_table(
+                            token,
+                            engine,
+                            sink,
+                            cluster,
+                            ready_collections,
+                            network,
+                            table_runtime.as_deref_mut(),
+                        )?;
                         if self.input.len() > protocol::MAX_TRANSFER_FRAME {
                             return Err(io::Error::other("input limit"));
                         }
@@ -1121,6 +1193,7 @@ pub fn serve_catalog(
         Catalogs {
             functions: catalog,
             acl: None,
+            table_cache: None,
         },
     )
 }
@@ -1128,6 +1201,7 @@ pub fn serve_catalog(
 pub struct Catalogs {
     pub functions: Option<crate::function_store::Catalog>,
     pub acl: Option<crate::acl_store::Catalog>,
+    pub table_cache: Option<crate::table_cache::NetworkBridge>,
 }
 pub fn serve_catalogs(
     address: SocketAddr,
@@ -1152,6 +1226,9 @@ pub fn serve_catalogs(
     let listener = TcpListener::bind(address)?;
     listener.set_nonblocking(true)?;
     let poll = Arc::new(Poller::new()?);
+    let mut table_runtime = catalogs
+        .table_cache
+        .map(|bridge| table_ops::TableRuntime::new(bridge, poll.clone()));
     let listener = RegisteredSocket::new(listener, 0, poll.clone())?;
     let mut events = Events::new();
     let mut clients = client_registry::Registry::default();
@@ -1180,6 +1257,11 @@ pub fn serve_catalogs(
             })),
         )?;
         retry_now = false;
+        if let Some(rt) = table_runtime.as_mut() {
+            if rt.drain_events(&mut engine, now_ms(), &mut deferred) {
+                retry_now = true;
+            }
+        }
         revocation::sweep(
             &acl,
             &mut acl_revision,
@@ -1263,11 +1345,13 @@ pub fn serve_catalogs(
                 };
                 let result = if readable && !client.closing {
                     client.read(
+                        token,
                         &mut engine,
                         &mut sink,
                         &mut cluster,
                         &ready_collections,
                         &mut network,
+                        table_runtime.as_mut(),
                     )
                 } else {
                     Ok(false)
@@ -1388,6 +1472,9 @@ pub fn serve_catalogs(
             })();
             if result.is_err() {
                 deferred.remove(&token);
+                if let Some(rt) = table_runtime.as_mut() {
+                    rt.remove_client(token);
+                }
                 if let Some(client) = clients.remove(&token) {
                     blocked_clients.borrow_mut().remove(&client.state.id);
                 }

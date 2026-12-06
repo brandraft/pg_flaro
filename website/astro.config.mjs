@@ -87,6 +87,7 @@ export default defineConfig({
           label: 'Guides',
           items: [
             { label: 'Architecture & Persistence', slug: 'docs/architecture' },
+            { label: 'Table-Backed Caching', slug: 'docs/table-backed-caching' },
             { label: 'Configuration & Tuning', slug: 'docs/configuration' },
             { label: 'Redis Cluster Mode', slug: 'docs/redis-cluster' },
             { label: 'Linux ARM64 Benchmarks', slug: 'docs/benchmarks' },

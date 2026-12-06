@@ -12,10 +12,12 @@ All `pg_flaro.*` GUCs use `Postmaster` context and **require a PostgreSQL restar
 | `pg_flaro.database` | `'postgres'` | Database name | Target database where `pg_flaro` tables and extension live. |
 | `pg_flaro.listen_address` | `'127.0.0.1'` | IP address | IP address bound by the RESP TCP listener. Set explicitly for remote/pod access. |
 | `pg_flaro.port` | `6380` | `1024`–`65535` | TCP port for RESP2/RESP3 connections. |
-| `pg_flaro.memory_mb` | `64` | `1`–`16384` | In-memory dataset accounting budget in MiB. Writes return `OOM` when full (no eviction). |
+| `pg_flaro.memory_mb` | `64` | `1`–`16384` | In-memory dataset accounting budget in MiB. Ordinary `cache_store` keys return `OOM` when full; [table-backed keys](../table-backed-caching/) support sampled LRU/LFU eviction. |
 | `pg_flaro.flush_ms` | `100` | `1`–`60000` | Target write-behind flush interval in milliseconds. |
 | `pg_flaro.journal` | `off` | `on` / `off` | Enable bounded WAL journal + `pg_flaro_compactor` (`journal-prototype` build required). |
 | `pg_flaro.journal_pending_mb` | `16` | `16`–`128` | Pending mutation accounting limit in MiB for journal mode (`journal-prototype` build required). |
+| `pg_flaro.sync_shmem_mb` | `4` | `1`–`256` | Shared-memory ring buffer in MiB for [Table-Backed Caching](../table-backed-caching/) SQL → worker sync (`Postmaster`). |
+| `pg_flaro.write_through_timeout_ms` | `5000` | `1`–`60000` | Max wait in ms for SQL `write_through` cache ack on `COMMIT` (`Userset`, no restart required). |
 | `pg_flaro.cluster_config` | *(unset)* | Single-line JSON | Bootstrap shard/slot topology for [Redis Cluster Mode](../redis-cluster/). |
 
 ### Example `postgresql.conf`

@@ -29,6 +29,7 @@
 `pg_flaro` is a PostgreSQL extension written in Rust (`pgrx`) that runs an in-memory RESP2/RESP3 cache server directly inside **PostgreSQL 17, 18, and 19** on Linux (`amd64`, `arm64`) and macOS. Standard Redis clients (`redis-cli`, `redis-py`, etc.) connect over TCP while PostgreSQL handles persistence, replication, and high availability.
 
 - **PostgreSQL-native persistence:** Writes flush asynchronously to standard WAL-logged tables, preserving keys, types, and millisecond TTLs across restarts, streaming replication, and CloudNativePG promotion.
+- **Table-backed caching (`Write-Around`, `Write-Through`, `Write-Behind`):** Attach regular PostgreSQL tables via `flaro.attach_table(...)` to keep Redis Hash or JSON String views synchronized using transaction-safe triggers, shared-memory IPC, single-flight Read-Through, and sampled LRU/LFU eviction.
 - **In-memory RESP2/RESP3 engine:** A dedicated Rust event loop serves pipelined commands, `MULTI`/`EXEC` transactions, optimistic `WATCH` guards, and nonblocking `UNLINK` directly from memory.
 - **Rich data structures & scripting:** Binary-safe strings, bitmaps, HyperLogLog, hashes (with per-field TTLs), lists (with blocking pops), sets, sorted sets (with geospatial queries), Lua 5.1 scripts, and durable Lua Function libraries.
 - **Security & horizontal scaling:** Durable PostgreSQL-backed ACLs and opt-in Redis Cluster client mode with `MOVED`/`ASK` routing and online slot migration.
@@ -113,6 +114,32 @@ cache.set("greeting", "hello", px=60000)
 assert cache.get("greeting") == b"hello"
 ```
 
+### 4. Attach a Regular PostgreSQL Table (Optional)
+
+Keep regular PostgreSQL tables synchronized with Redis views using **Write-Around**, **Write-Through**, or **Write-Behind**:
+
+```sql
+-- Write-Around: SQL commits invalidate cache; RESP misses read-through as Redis Hash
+SELECT flaro.attach_table(
+    'public.users'::regclass, 'user:',
+    policy => 'write_around', value_format => 'hash', pk_column => 'id', ttl_ms => 300000
+);
+
+-- Write-Through: bidirectional synchronous SQL <-> RESP sync as JSON String
+SELECT flaro.attach_table(
+    'public.products'::regclass, 'prod:',
+    policy => 'write_through', value_format => 'json', pk_column => 'id'
+);
+
+-- Write-Behind: RESP writes reply immediately and flush asynchronously (errors -> cache_store.write_behind_dlq)
+SELECT flaro.attach_table(
+    'public.profiles'::regclass, 'prof:',
+    policy => 'write_behind', value_format => 'hash', pk_column => 'id'
+);
+```
+
+See the [Table-Backed Caching Guide](docs/table-backed-caching.md) for full details on transaction/savepoint safety, `flaro.warm_table`, `flaro.detach_table`, and DLQ handling.
+
 ---
 
 ## Installation
@@ -183,6 +210,8 @@ All rounds passed zero-error checks, exact write counts, and full PostgreSQL rec
 | `pg_flaro.flush_ms` | `100` | Target write-behind flush interval in ms (`1`–`60000`). |
 | `pg_flaro.journal` | `off` | Enable WAL journal + compactor (`journal-prototype` build). |
 | `pg_flaro.journal_pending_mb` | `16` | Pending journal queue budget in MiB (`16`–`128`). |
+| `pg_flaro.sync_shmem_mb` | `4` | Shared-memory ring buffer in MiB for table-backed sync (`1`–`256`). |
+| `pg_flaro.write_through_timeout_ms` | `5000` | Max wait in ms for SQL write-through cache ack on `COMMIT` (`1`–`60000`, `Userset`). |
 | `pg_flaro.cluster_config` | *(unset)* | Single-line JSON topology for Redis Cluster client mode. |
 
 Runtime parameters (`maxclients`, `maxmemory-clients`, `timeout`, `tcp-keepalive`) can be adjusted live via `CONFIG GET` / `CONFIG SET`.
@@ -208,7 +237,7 @@ See the full reference guides for [Data Types](docs/data-types.md), [Redis Clust
 ## Limitations & Scope
 
 - **Async write-behind durability:** Ordinary writes reply before PostgreSQL WAL commit; a process crash or `kill -9` can lose uncommitted queued writes.
-- **No key eviction:** Reaches `OOM` at `pg_flaro.memory_mb` (no LRU/LFU eviction). Database `0` only; 1 MiB max command frame; 2 MiB max queued client output.
+- **Eviction:** Ordinary `cache_store` keys do not evict and reach `OOM` at `pg_flaro.memory_mb`; table-backed keys support sampled LRU/LFU eviction (skipping dirty write-behind keys). Database `0` only; 1 MiB max command frame; 2 MiB max queued client output.
 - **Out of scope:** Streams, Pub/Sub, TLS, Redis replication/Sentinel, cluster gossip bus, and runtime `maxmemory` resizing.
 - **Schema ownership:** Direct SQL mutations to `cache_store.*` or `cache_journal.*` are unsupported and do not update in-memory state. Remove `pg_flaro` from `shared_preload_libraries` and restart before dropping the extension.
 

@@ -1,8 +1,8 @@
 <section class="dark-band" id="architecture" data-reveal>
   <div class="dark-band-head">
     <span class="band-eyebrow">Architecture</span>
-    <h2>Built for PostgreSQL, not beside it.</h2>
-    <p>In-memory RESP2/RESP3 execution, WAL-logged persistence, and cluster sharding in one extension.</p>
+    <h2>How the cache handles writes</h2>
+    <p>Ordinary cache writes are acknowledged in memory and persisted in batches. Attached tables support write-around, write-through, and write-behind policies.</p>
   </div>
 
   <div class="dark-cards">
@@ -20,7 +20,7 @@
       <h3>WAL-Logged Write-Behind</h3>
       <p>
         Mutations coalesce in a bounded FIFO and commit via <code class="mono">synchronous_commit=on</code>{' '}
-        into ordinary WAL-logged PostgreSQL tables (<code class="mono">cache_store.entries</code> or{' '}
+        into ordinary WAL-logged PostgreSQL tables (<code class="mono">cache_store.entries</code> or, with the journal feature enabled,{' '}
         <code class="mono">cache_journal.*</code>).
       </p>
     </article>
@@ -29,7 +29,7 @@
       <span class="dark-card-tag">03 / SCALE</span>
       <h3>ACLs &amp; Cluster Mode</h3>
       <p>
-        PostgreSQL-backed <code class="mono">ACL SETUSER</code> catalogs, per-client memory limits,
+        PostgreSQL-backed <code class="mono">ACL SETUSER</code> catalogs, key-pattern permissions,
         and opt-in Redis Cluster routing (<code class="mono">MOVED</code>/<code class="mono">ASK</code>) with
         online slot migration.
       </p>

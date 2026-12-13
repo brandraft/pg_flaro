@@ -9,9 +9,11 @@ description: Lifecycle management, diagnostics, CloudNativePG validation, and lo
 
 Returns JSON telemetry from the serving background worker:
 
-- `accepted_sequence` and `committed_sequence`: track admitted writes vs. writes committed to PostgreSQL WAL (sequence numbers reset/reuse uncommitted values across crash recovery).
+- `accepted_sequence` and `committed_sequence`: track the ordinary persistence queue’s admitted and committed sequences (sequence numbers reset/reuse uncommitted values across crash recovery).
 - `pending_bytes`: current queued mutation accounting footprint.
 - Cumulative counters: `flushes`, `persisted_rows`, `native_rows` (tuple-hint updates vs. SQL `MERGE`), `prepare_us`, `sql_us`, `persist_total_us`, `max_flush_us`, `max_sql_us`, and `max_non_sql_us`. These reset on worker restart and report approximate concurrent snapshots rather than latency percentiles.
+
+Mapped write-behind operations use a separate queue. To check a mapped write, query the attached relation and inspect `cache_store.write_behind_dlq` for failures. The ordinary queue sequence counters do not certify a mapped row’s commit.
 
 ### Journal Inspection
 
@@ -43,6 +45,9 @@ cargo test --locked
 
 # Isolated local PostgreSQL integration & recovery test (PG 17, 18, or 19; logs kept in .local/)
 make integration PG_CONFIG=/path/to/postgresql/bin/pg_config
+
+# After the debug build in make integration, test table triggers and mapped RESP writes
+PG_CONFIG=/path/to/postgresql/bin/pg_config python3 scripts/table_sync_integration.py
 
 # Differential suites against a local Redis 8.2.11 binary
 PGRX_PG_CONFIG_PATH=/path/to/pg_config cargo build -p pg-flaro --locked --no-default-features --features pg17,journal-prototype

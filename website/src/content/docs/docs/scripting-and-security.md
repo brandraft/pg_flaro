@@ -22,6 +22,13 @@ Interactive `SCRIPT DEBUG`, replication scripting APIs, and cluster topology mut
 - **PostgreSQL durability:** Library changes (`LOAD`, `DELETE`, `FLUSH`, `RESTORE`) commit synchronously to a WAL-logged PostgreSQL catalog. Mixed library + data mutations inside `EXEC` commit together after earlier queued writes drain.
 - **Runtime:** Functions run in a separate owner-thread Lua runtime and respect `FUNCTION KILL` (becoming unkillable once writes occur). Data-only `FCALL` invocations retain write-behind persistence.
 
+A function library registers its entry points with `redis.register_function`. For example, in an interactive `redis-cli` session:
+
+```text
+FUNCTION LOAD "#!lua name=counters\nredis.register_function('bump', function(keys, args) return redis.call('INCRBY', keys[1], args[1]) end)"
+FCALL bump 1 hits 1
+```
+
 ## Authentication & ACLs
 
 `pg_flaro` implements Redis-style ACL management persisted in PostgreSQL:

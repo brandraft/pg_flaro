@@ -39,9 +39,9 @@ import { withBase } from '../utils/paths';
   </div>
 
   <p class="bench-note">
-    In separate Linux ARM64 collection runs, <code class="mono">pg_flaro</code> also outperformed
-    Redis in 31 of 32 cases (up to 2.33×) and up to 3.60× on stock <code class="mono">redis-benchmark</code>{' '}
-    pipelined <code class="mono">SET</code>, while 1,024-element collection write p99 remained 1.04–1.98× Redis.{' '}
+    Median throughput across three alternating rounds with 32-byte values.
+    This workload exercised ordinary cache keys in journal mode. The reported latency includes
+    write acknowledgements issued before the background WAL commit.
     <a href={withBase('/docs/benchmarks/')}>See full methodology &amp; caveats</a>.
   </p>
 

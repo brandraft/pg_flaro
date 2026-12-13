@@ -3,28 +3,36 @@ const snippets = [
   {
     id: 'configure',
     label: 'Configure',
-    code: `-- postgresql.conf (restart required)
+    code: `# postgresql.conf — include pg_flaro alongside existing preload entries.
 shared_preload_libraries = 'pg_flaro'
 pg_flaro.database = 'postgres'
 pg_flaro.port = 6380
 pg_flaro.memory_mb = 256
-pg_flaro.flush_ms = 100
-
--- Enable in pg_flaro.database
-CREATE EXTENSION pg_flaro;`,
+pg_flaro.flush_ms = 100`,
   },
   {
     id: 'resp',
     label: 'RESP',
-    code: `$ redis-cli -h 127.0.0.1 -p 6380
+    code: `$ psql -d postgres -c "CREATE EXTENSION IF NOT EXISTS pg_flaro"
+$ redis-cli -h 127.0.0.1 -p 6380
 > SET session:42 "Ada" PX 60000
 OK
 > HSET user:42 role admin visits 1
 (integer) 2
 > ZADD leaderboard 980 "player:1" 1120 "player:2"
 (integer) 2
-> PGFLARO.STATS
-{"accepted_sequence":3,"committed_sequence":3,"pending_bytes":0}`,
+> GET session:42
+"Ada"`,
+  },
+  {
+    id: 'mapping',
+    label: 'Table cache',
+    code: `-- Run in the configured PostgreSQL database.
+CREATE TABLE public.products (id bigint PRIMARY KEY, name text);
+INSERT INTO public.products VALUES (42, 'Notebook');
+SELECT flaro.attach_table('public.products'::regclass, 'product:',
+    policy => 'write_around', value_format => 'hash', pk_column => 'id');
+-- In redis-cli, HGET product:42 name reads the mapped field.`,
   },
   {
     id: 'lua',
@@ -33,7 +41,7 @@ OK
 EVAL "redis.call('INCR', KEYS[1]); return redis.call('GET', KEYS[1])" 1 hits
 
 -- Durable Lua Function library persisted to PostgreSQL
-FUNCTION LOAD "#!lua name=counters\nserver.register_function('bump', function(keys, args)\n  return redis.call('INCRBY', keys[1], args[1])\nend)"
+FUNCTION LOAD "#!lua name=counters\\nredis.register_function('bump', function(keys, args) return redis.call('INCRBY', keys[1], args[1]) end)"
 FCALL bump 1 hits 5`,
   },
   {
@@ -44,7 +52,8 @@ FCALL bump 1 hits 5`,
 cache = RedisCluster(host="flaro-a-redis", port=6380, protocol=3)
 cache.set("{tenant:42}profile", "active")
 cache.hset("{tenant:42}limits", mapping={"rpm": "1200", "burst": "60"})
-cache.mget("{tenant:42}profile", "{tenant:42}limits")`,
+cache.get("{tenant:42}profile")
+cache.hget("{tenant:42}limits", "rpm")`,
   },
 ];
 ---

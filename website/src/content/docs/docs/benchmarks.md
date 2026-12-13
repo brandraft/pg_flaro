@@ -3,7 +3,7 @@ title: Linux ARM64 Benchmarks
 description: Measured throughput, latency percentiles, and methodology comparing pg_flaro against Redis 8.2.11 on OCI Linux ARM64.
 ---
 
-All published benchmarks ran on a dedicated **OCI A1 Linux ARM64** worker (4 Neoverse-N1 cores, 24 GiB RAM, 500 GiB Balanced block volume, loopback networking) running **PostgreSQL 17.11** and **Redis 8.2.11**.
+The measurements on this page cover ordinary key/value workloads, not reads or writes through an attached table. These benchmarks ran on a dedicated **OCI A1 Linux ARM64** worker (4 Neoverse-N1 cores, 24 GiB RAM, 500 GiB Balanced block volume, loopback networking) running **PostgreSQL 17.11** and **Redis 8.2.11**.
 
 :::caution
 Beating Redis is a workload-specific engineering target, not a universal parity claim. Ordinary write acknowledgments in `pg_flaro` are write-behind (not yet WAL-committed), larger-collection write p99 latencies are higher than Redis, and sustained 1M-key write saturation can be limited by journal compaction throughput.

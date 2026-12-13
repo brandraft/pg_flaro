@@ -59,7 +59,7 @@ Multi-arch (`linux/amd64` and `linux/arm64`) CloudNativePG images for PostgreSQL
 - [`deploy/cnpg/cluster.yaml`](https://github.com/justusepostgres/pg_flaro/blob/main/deploy/cnpg/cluster.yaml) — two-instance CNPG `Cluster` with `shared_preload_libraries`, journal write-behind GUCs, a `managed.services.additional` primary Service on port `6380` (`selectorType: rw`), and an ingress `NetworkPolicy`.
 - [`deploy/cnpg/sharded.yaml`](https://github.com/justusepostgres/pg_flaro/blob/main/deploy/cnpg/sharded.yaml) — three independent CNPG clusters configured for [Redis Cluster Mode](../redis-cluster/) with synchronous replication.
 
-Keep a PostgreSQL-version-prefixed image tag (such as `17.11-0.1.0`) when pinning an immutable digest (`:17.11-0.1.0@sha256:...`), as CNPG validates the PostgreSQL version from the tag. See [`deploy/cnpg/README.md`](https://github.com/justusepostgres/pg_flaro/blob/main/deploy/cnpg/README.md) for planned-promotion results, CNI `NetworkPolicy` isolation notes, and the deployment checklist.
+Keep a PostgreSQL-version-prefixed image tag (such as `17-0.1.0`) when pinning an immutable digest (`:17-0.1.0@sha256:...`), as CNPG validates the PostgreSQL version from the tag. See [`deploy/cnpg/README.md`](https://github.com/justusepostgres/pg_flaro/blob/main/deploy/cnpg/README.md) for planned-promotion results, CNI `NetworkPolicy` isolation notes, and the deployment checklist.
 
 ## Non-Persistent Local Development Harness
 

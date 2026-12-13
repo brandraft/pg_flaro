@@ -27,7 +27,7 @@ Connect as a superuser to the configured `pg_flaro.database` and run:
 CREATE EXTENSION pg_flaro;
 ```
 
-The background worker polls until `cache_store.checkpoint` exists before opening the TCP listener. Exactly one persistence database and one RESP listener are supported per PostgreSQL cluster.
+In direct mode the worker waits for `cache_store.checkpoint`; in journal mode it checks the journal schema. It opens the listener after the selected store has been restored on a writable primary. Exactly one persistence database and one RESP listener are supported per PostgreSQL cluster.
 
 If you built with `FEATURES=journal-prototype` and set `pg_flaro.journal = on`, also create the journal extension:
 
@@ -73,7 +73,8 @@ with cache.pipeline() as pipe:
 # Ordinary non-transactional pipelining
 pipe = cache.pipeline(transaction=False)
 pipe.incr("hits").get("hits")
-assert pipe.execute() == [1, b"1"]
+count, value = pipe.execute()
+print(count, value)
 ```
 
 ## Next steps

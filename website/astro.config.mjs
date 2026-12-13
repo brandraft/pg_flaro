@@ -28,6 +28,7 @@ export default defineConfig({
           href: 'https://github.com/justusepostgres/pg_flaro',
         },
       ],
+      components: { PageTitle: './src/components/DocsTitle.astro' },
       customCss: ['./src/styles/starlight.css'],
       head: [
         {

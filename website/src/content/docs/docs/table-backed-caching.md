@@ -10,8 +10,8 @@ description: Keep regular PostgreSQL tables synchronized with pg_flaro using Wri
 | Policy | SQL `INSERT` / `UPDATE` / `DELETE` | RESP Write (`SET` / `HSET` / `HDEL` / `DEL`) | RESP Read Miss (`GET` / `HGET*` / `EXISTS`) |
 | --- | --- | --- | --- |
 | **`write_around`** | Commits to PG table; invalidates cached key on `COMMIT`. | Rejected as read-only by default (`resp_writes = false`); if `resp_writes = true`, falls back to write-through. | **Read-Through**: single-flight SPI `SELECT` loads the row into memory and replies. |
-| **`write_through`** | Commits to PG table; pushes row update/delete on `COMMIT` and waits for worker apply-ack (bounded by `pg_flaro.write_through_timeout_ms`). | Executes parameterized `INSERT ... ON CONFLICT DO UPDATE` / `DELETE` in a `synchronous_commit=on` transaction first, then updates memory and replies `OK` (or `-ERR` on constraint violation without mutating cache). | Optional Read-Through (`read_through = true` by default). |
-| **`write_behind`** | Commits to PG table; pushes async update/delete to cache on `COMMIT`. | Updates memory and replies `OK` immediately; coalesces and flushes asynchronously to the regular table. Constraint/type failures are logged to `cache_store.write_behind_dlq` and evicted from cache. | Serves from memory (including pending write-behind updates) before falling back to Read-Through. |
+| **`write_through`** | Commits to PG table; pushes row update/delete on `COMMIT` and waits for worker apply-ack (bounded by `pg_flaro.write_through_timeout_ms`). | Executes parameterized `INSERT ... ON CONFLICT DO UPDATE` / `DELETE` in a `synchronous_commit=on` transaction first, then updates memory and sends the command-specific success reply (or an error on SQL failure). | Optional Read-Through (`read_through = true` by default). |
+| **`write_behind`** | Commits to PG table; pushes async update/delete to cache on `COMMIT`. | Updates memory and queues the operation before replying. The worker coalesces pending writes and flushes them to the regular table. A crash before flush can lose an acknowledged mutation. On SQL failure the worker attempts to record a dead-letter entry and invalidates the cache key. | Serves from memory (including pending write-behind updates) before falling back to Read-Through. |
 
 ## Transaction & Savepoint Safety
 
@@ -22,10 +22,13 @@ Triggers **never** mutate the in-memory cache directly:
 - Changes are staged in backend-local memory using a subtransaction stack registered via `RegisterXactCallback` and `RegisterSubXactCallback`.
 - `ROLLBACK` and `ROLLBACK TO SAVEPOINT` discard staged events—uncommitted data never leaks into Redis.
 - On `COMMIT`, committed records are written to a PostgreSQL shared-memory ring buffer (`pg_flaro.sync_shmem_mb`) and the `pg_flaro` background worker is woken via `SetLatch`.
-- If a bulk update exceeds the shared-memory ring buffer, `pg_flaro` automatically falls back to a namespace invalidation so SQL `COMMIT` never fails and stale entries never remain.
+- If a batch exceeds the shared-memory ring capacity, the backend attempts to enqueue invalidations for the affected namespaces. If those also do not fit, it signals overflow so the worker can invalidate mapped namespaces on drain. A SQL commit can finish before the cache reflects the change.
+- For SQL-originated write-through, the commit callback waits up to the configured timeout after enqueueing. A timeout or unavailable worker leaves the SQL commit intact. Use the PostgreSQL row when immediate authoritative readback is required.
 - Writes issued by the `pg_flaro` worker itself (RESP `write_through` / `write_behind`) are ignored by the trigger to prevent echo loops.
 
 ## SQL Management API
+
+These examples assume the named tables already exist and use `id` as their primary key. For mapped upserts, the key column must support PostgreSQL’s `ON CONFLICT` target. Use a distinct, non-overlapping key prefix per relation.
 
 ```sql
 -- Write-Around (Hash): SQL commits invalidate cache; RESP misses read-through
@@ -62,7 +65,7 @@ SELECT flaro.detach_table('public.profiles'::regclass);
 
 ### Value Formats
 
-- **`hash`**: Each non-`NULL` column is stored as a Redis Hash field (`HGET user:42 name`, `HGETALL user:42`). RESP writes use `HSET` / `HMSET` (upsert columns), `HDEL` (set non-PK columns to `NULL`), and `DEL` (delete row).
+- **`hash`**: Each non-`NULL` column is stored as a Redis Hash field (`HGET user:42 name`, `HGETALL user:42`). Mapped hash writes take UTF-8 field names and values. RESP writes use `HSET` / `HMSET` (upsert columns), `HDEL` (set non-PK columns to `NULL`), and `DEL` (delete row).
 - **`json`**: Each row is stored as a JSON object String (`GET prod:10`). RESP writes use `SET prod:10 '{"title":"Widget","price":25}'` and `DEL prod:10`.
 
 ## Eviction & Dead-Letter Queue

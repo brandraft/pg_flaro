@@ -5,7 +5,7 @@ description: PostgreSQL GUCs (pg_flaro.*) and runtime Redis CONFIG parameters fo
 
 ## PostgreSQL GUCs (`postgresql.conf`)
 
-All `pg_flaro.*` GUCs use `Postmaster` context and **require a PostgreSQL restart** to take effect.
+Listener, worker, and shared-memory settings require a PostgreSQL restart. The session-level exception is `pg_flaro.write_through_timeout_ms`, which can be changed with SQL `SET`.
 
 | Setting | Default | Valid Range / Format | Description |
 | --- | --- | --- | --- |
@@ -25,7 +25,7 @@ All `pg_flaro.*` GUCs use `Postmaster` context and **require a PostgreSQL restar
 ```ini
 shared_preload_libraries = 'pg_flaro'
 pg_flaro.database = 'postgres'
-pg_flaro.listen_address = '0.0.0.0'
+pg_flaro.listen_address = '127.0.0.1'
 pg_flaro.port = 6380
 pg_flaro.memory_mb = 512
 pg_flaro.flush_ms = 100

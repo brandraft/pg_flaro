@@ -9,6 +9,8 @@ description: Supported RESP2/RESP3 commands, data types, transactions, introspec
 Streams and Pub/Sub are intentionally outside the compatibility target. Push notifications, client-side tracking, and databases other than `0` are not implemented. Use `COMMAND INFO` to verify implemented commands at runtime.
 :::
 
+The command tables below describe ordinary cache keys. Attached tables intercept a narrower set of commands. For mapped rows use hash fields or JSON strings, single-key deletes, and the [table policy reference](../table-backed-caching/).
+
 ## Connection, Transactions & Introspection
 
 | Area | Commands | Notes |

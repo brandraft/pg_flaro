@@ -24,13 +24,13 @@ Redis client ──► TCP / RESP2·RESP3 ──► Rust event loop + in-memory 
 
 ## Write-Behind Contract
 
-1. **Admission & memory update:** A mutating command succeeds once capacity is reserved in the bounded persistence queue and the in-memory mutation is applied. **Success does not mean the write is yet durable on disk.**
+1. **Admission & memory update:** An ordinary data mutation succeeds once capacity is reserved in the bounded persistence queue and the in-memory mutation is applied. **Success does not mean the write is yet durable on disk.**
 2. **Staging & coalescing:** The event loop stages mutations with a 5-ms handoff target, flushing sooner at 128 KiB of staged mutations. Repeated keys in a handoff coalesce to their final value or deletion, releasing superseded payload reservations before the transaction begins.
 3. **Batch commit:** Values, data type tags (`0` = String, `1` = Hash, `2` = List, `3` = Set, `4` = Sorted Set), absolute Unix-millisecond deadlines, and `committed_sequence` update in a single PostgreSQL transaction with `synchronous_commit = on`.
 4. **Backpressure & failure:** When the persistence queue is full, command processing on that connection pauses until capacity is released (other connections continue serving reads, and command ordering per connection is preserved). On a persistence error, the worker terminates and PostgreSQL restarts it after 5 seconds to reload committed state.
 
 :::caution
-An immediate shutdown or `kill -9` can lose every uncommitted write in the queue. A clean PostgreSQL shutdown stops the TCP listener, joins the network thread, and drains all accepted writes in one final transaction.
+An immediate shutdown or `kill -9` can lose every uncommitted write in the queue. A clean PostgreSQL shutdown stops the TCP listener, joins the network thread, and drains the ordinary pending-write queue during worker shutdown.
 :::
 
 ## Storage Modes
@@ -55,6 +55,10 @@ Requires building with `FEATURES=journal-prototype` and running `CREATE EXTENSIO
 Storage tables are **logged** PostgreSQL tables (`not UNLOGGED`), ensuring committed state survives crashes via WAL. Direct SQL writes to `cache_store.*` or `cache_journal.*` are unsupported and do not invalidate the in-memory cache.
 :::
 
+## Attached PostgreSQL tables
+
+Mapped keys use a separate table-sync path. Committed SQL changes pass through shared memory to the cache worker. A mapped RESP write can wait for a SQL transaction or enter a write-behind queue according to the table policy. Read-through can refill evicted entries from the attached relation. See [Table-Backed Caching](../table-backed-caching/).
+
 ## Startup Recovery
 
-On startup (or restart after worker failure), the worker reads the full committed dataset into memory before opening the TCP listener, discarding entries whose absolute Unix-millisecond deadlines have already elapsed. Startup fails explicitly if the restored dataset exceeds `pg_flaro.memory_mb`.
+On startup (or restart after worker failure), the worker reads the committed ordinary keyspace into memory before opening the TCP listener, discarding entries whose absolute Unix-millisecond deadlines have already elapsed. Startup fails explicitly if the restored dataset exceeds `pg_flaro.memory_mb`.
